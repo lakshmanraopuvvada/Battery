@@ -1,0 +1,1632 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Power Consumption & Activity Monitor</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    /* Clean Material-inspired subtle scrollbar and transitions */
+    body {
+      background-color: #f8fafc;
+      color: #0f172a;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .tab-active {
+      border-bottom: 2px solid #2563eb;
+      color: #2563eb;
+      font-weight: 600;
+    }
+    .tab-inactive {
+      border-bottom: 2px solid transparent;
+      color: #64748b;
+    }
+    .tab-inactive:hover {
+      color: #1e293b;
+    }
+    /* Custom range slider styling */
+    input[type="range"] {
+      accent-color: #2563eb;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased">
+
+  <!-- Toast / Status Notification Banner (Replaces alert/confirm) -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- Confirmation Modal -->
+  <div id="confirm-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4">
+    <div class="bg-white rounded-xl shadow-lg max-w-md w-full p-6 border border-slate-200">
+      <h3 id="confirm-title" class="text-lg font-semibold text-slate-900">Confirm Action</h3>
+      <p id="confirm-message" class="text-sm text-slate-600 mt-2">Are you sure you want to proceed?</p>
+      <div class="mt-6 flex justify-end gap-3">
+        <button id="confirm-cancel-btn" class="px-4 py-2 rounded-lg text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 transition">
+          Cancel
+        </button>
+        <button id="confirm-ok-btn" class="px-4 py-2 rounded-lg text-sm font-medium text-white bg-red-600 hover:bg-red-700 transition">
+          Confirm
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Top App Bar (Android Material Style) -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between py-3.5 gap-3">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm shrink-0">
+            <!-- Battery Bolt SVG Icon -->
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+            </svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-tight">Power & Activity Monitor</h1>
+              <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
+                Android Telemetry Model
+              </span>
+            </div>
+            <p class="text-xs text-slate-500">BatteryManager &amp; UsageStatsManager Attribution Engine</p>
+          </div>
+        </div>
+
+        <!-- Source Mode Switcher & Immediate Sample Trigger -->
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="inline-flex rounded-lg bg-slate-100 p-1 border border-slate-200 text-xs">
+            <button id="mode-sim-btn" class="px-2.5 py-1.5 rounded-md font-medium bg-white text-slate-900 shadow-sm transition">
+              Telemetry Simulator
+            </button>
+            <button id="mode-api-btn" class="px-2.5 py-1.5 rounded-md font-medium text-slate-600 hover:text-slate-900 transition">
+              Browser Battery API
+            </button>
+          </div>
+
+          <button id="sample-now-btn" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs sm:text-sm font-medium shadow-sm transition">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+            </svg>
+            <span>Sample &amp; Log Interval</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <nav class="flex gap-6 overflow-x-auto no-scrollbar -mb-px" aria-label="Tabs">
+        <button data-tab="dashboard" class="nav-tab tab-active py-3 text-sm whitespace-nowrap transition">
+          Dashboard &amp; Live Drain
+        </button>
+        <button data-tab="simulator" class="nav-tab tab-inactive py-3 text-sm whitespace-nowrap transition">
+          Activity &amp; Workload Simulator
+        </button>
+        <button data-tab="history" class="nav-tab tab-inactive py-3 text-sm whitespace-nowrap transition">
+          Historical Logs (<span id="log-count-badge">0</span>)
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Main Content Container -->
+  <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+
+    <!-- Browser API Status Notice (Shown only when Browser Battery API is active) -->
+    <div id="api-status-banner" class="hidden rounded-xl border p-4 text-sm flex items-start justify-between gap-4">
+      <div class="flex items-start gap-3">
+        <svg class="w-5 h-5 shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+        </svg>
+        <div>
+          <p id="api-status-title" class="font-semibold">Web Battery Status API Active</p>
+          <p id="api-status-desc" class="text-xs mt-0.5 opacity-90">Reading live charge level and charging state from navigator.getBattery().</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Hardware Telemetry KPI Cards (Always visible across tabs for live context) -->
+    <section aria-label="Live Hardware Telemetry">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-500">Live Hardware Telemetry (BatteryManager)</h2>
+        <span id="telemetry-source-label" class="text-xs text-slate-500">Window: 15 min (0.25 hr) • Mode: Interactive Simulator</span>
+      </div>
+
+      <div class="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
+        <!-- Battery Level -->
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-medium text-slate-500">Battery Level</span>
+            <span id="kpi-status-pill" class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-700 border border-amber-200">
+              Discharging
+            </span>
+          </div>
+          <div class="mt-2 flex items-baseline gap-2">
+            <span id="kpi-battery-pct" class="text-2xl font-bold text-slate-900">78%</span>
+          </div>
+          <div class="mt-2.5 w-full bg-slate-100 rounded-full h-2 overflow-hidden">
+            <div id="kpi-battery-bar" class="bg-emerald-500 h-2 rounded-full transition-all duration-300" style="width: 78%"></div>
+          </div>
+        </div>
+
+        <!-- Instantaneous Current -->
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <span class="text-xs font-medium text-slate-500">Current (CURRENT_NOW)</span>
+          <div class="mt-2 flex items-baseline gap-1.5">
+            <span id="kpi-current" class="text-2xl font-bold text-slate-900">-480</span>
+            <span class="text-xs font-medium text-slate-500">mA</span>
+          </div>
+          <p id="kpi-current-sub" class="mt-2 text-xs text-slate-500">Net discharge rate</p>
+        </div>
+
+        <!-- Voltage -->
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <span class="text-xs font-medium text-slate-500">Terminal Voltage</span>
+          <div class="mt-2 flex items-baseline gap-1.5">
+            <span id="kpi-voltage" class="text-2xl font-bold text-slate-900">3920</span>
+            <span class="text-xs font-medium text-slate-500">mV</span>
+          </div>
+          <p id="kpi-voltage-sub" class="mt-2 text-xs text-slate-500">3.92 V Li-Ion cell</p>
+        </div>
+
+        <!-- Instantaneous Power -->
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <span class="text-xs font-medium text-slate-500">Power Draw (V × I)</span>
+          <div class="mt-2 flex items-baseline gap-1.5">
+            <span id="kpi-power" class="text-2xl font-bold text-blue-600">1882</span>
+            <span class="text-xs font-medium text-slate-500">mW</span>
+          </div>
+          <p id="kpi-interval-mah" class="mt-2 text-xs text-slate-500">120.0 mAh / 15m interval</p>
+        </div>
+
+        <!-- Temperature -->
+        <div class="col-span-2 lg:col-span-1 bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <span class="text-xs font-medium text-slate-500">Battery Temp</span>
+          <div class="mt-2 flex items-baseline gap-1.5">
+            <span id="kpi-temp" class="text-2xl font-bold text-slate-900">34.5</span>
+            <span class="text-xs font-medium text-slate-500">°C</span>
+          </div>
+          <p id="kpi-temp-sub" class="mt-2 text-xs text-emerald-600 font-medium">Normal thermal state</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- TAB 1: DASHBOARD & LIVE DRAIN                                         -->
+    <!-- ===================================================================== -->
+    <div id="tab-dashboard" class="tab-panel space-y-6">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <!-- Ranked App Power Consumers (2 cols on lg) -->
+        <div class="lg:col-span-2 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="p-4 sm:p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <h3 class="text-base font-semibold text-slate-900">Attributed App &amp; Task Battery Drain</h3>
+              <p class="text-xs text-slate-500 mt-0.5">
+                Ranked by estimated consumption using weighted foreground, background service, and network activity
+              </p>
+            </div>
+            <span class="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-medium self-start sm:self-auto">
+              Total Interval: <strong id="dashboard-total-mah" class="ml-1 text-slate-900">120.0 mAh</strong>
+            </span>
+          </div>
+
+          <!-- Formula Reference Bar -->
+          <div class="bg-slate-50 px-4 sm:px-5 py-2.5 border-b border-slate-200 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
+            <span><strong>Attribution Model:</strong> Weight = (FG_sec × 1.0) + (BG_sec × 0.35) + (Net_KB × 0.05)</span>
+            <button id="goto-simulator-link" class="text-blue-600 hover:underline font-medium">Adjust Workloads →</button>
+          </div>
+
+          <div id="app-ranking-list" class="divide-y divide-slate-100">
+            <!-- Dynamically populated ranked app rows -->
+          </div>
+        </div>
+
+        <!-- Quick Telemetry Preset Controller + Attribution Breakdown Card -->
+        <div class="space-y-6">
+          <!-- Workload Profile Quick Selector -->
+          <div class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-sm">
+            <h3 class="text-base font-semibold text-slate-900">Device Workload Presets</h3>
+            <p class="text-xs text-slate-500 mt-1">Simulate different Android usage profiles to observe instantaneous drain shifts.</p>
+
+            <div class="mt-4 grid grid-cols-2 gap-2.5">
+              <button data-preset="streaming" class="preset-btn text-left p-3 rounded-xl border border-blue-200 bg-blue-50/60 hover:bg-blue-50 transition">
+                <div class="text-xs font-semibold text-blue-900">Video Streaming</div>
+                <div class="text-[11px] text-blue-700 mt-0.5">-480 mA • 34.5°C</div>
+              </button>
+              <button data-preset="gaming" class="preset-btn text-left p-3 rounded-xl border border-slate-200 hover:bg-slate-50 transition">
+                <div class="text-xs font-semibold text-slate-900">3D Gaming + GPS</div>
+                <div class="text-[11px] text-slate-500 mt-0.5">-920 mA • 41.2°C</div>
+              </button>
+              <button data-preset="standby" class="preset-btn text-left p-3 rounded-xl border border-slate-200 hover:bg-slate-50 transition">
+                <div class="text-xs font-semibold text-slate-900">Doze / Standby</div>
+                <div class="text-[11px] text-slate-500 mt-0.5">-45 mA • 28.0°C</div>
+              </button>
+              <button data-preset="charging" class="preset-btn text-left p-3 rounded-xl border border-slate-200 hover:bg-slate-50 transition">
+                <div class="text-xs font-semibold text-slate-900">Fast Charging</div>
+                <div class="text-[11px] text-emerald-600 mt-0.5">+1650 mA • 36.8°C</div>
+              </button>
+            </div>
+          </div>
+
+          <!-- Resource Category Breakdown Card -->
+          <div class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-sm">
+            <h3 class="text-base font-semibold text-slate-900">Drain by Resource Vector</h3>
+            <p class="text-xs text-slate-500 mt-1">Proportional energy split across hardware subsystems</p>
+
+            <div class="mt-4 space-y-3.5" id="vector-breakdown-container">
+              <!-- Populated dynamically -->
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Discharge & Power Consumption Timeline Chart -->
+      <div class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-sm">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+          <div>
+            <h3 class="text-base font-semibold text-slate-900">Historical Discharge &amp; Power Draw Timeline</h3>
+            <p class="text-xs text-slate-500">Battery percentage (%) and instantaneous power consumption (mW) across logged intervals</p>
+          </div>
+          <div class="flex items-center gap-4 text-xs">
+            <span class="inline-flex items-center gap-1.5 text-slate-700 font-medium">
+              <span class="w-3 h-3 rounded-sm bg-blue-600 inline-block"></span> Battery %
+            </span>
+            <span class="inline-flex items-center gap-1.5 text-slate-700 font-medium">
+              <span class="w-3 h-3 rounded-sm bg-amber-500 inline-block"></span> Power (mW)
+            </span>
+          </div>
+        </div>
+        <div class="w-full h-64 relative">
+          <canvas id="telemetry-chart" class="w-full h-full block"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- TAB 2: ACTIVITY & WORKLOAD SIMULATOR                                  -->
+    <!-- ===================================================================== -->
+    <div id="tab-simulator" class="tab-panel hidden space-y-6">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <!-- Hardware Parameters Tuning -->
+        <div class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4">
+          <div>
+            <h3 class="text-base font-semibold text-slate-900">Hardware Telemetry Controls</h3>
+            <p class="text-xs text-slate-500 mt-0.5">Adjust simulated fuel-gauge &amp; interval parameters</p>
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs font-medium mb-1">
+              <label for="sim-battery-slider" class="text-slate-700">Battery Charge (%)</label>
+              <span id="sim-battery-val" class="text-blue-600 font-semibold">78%</span>
+            </div>
+            <input id="sim-battery-slider" type="range" min="1" max="100" value="78" class="w-full" />
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs font-medium mb-1">
+              <label for="sim-current-slider" class="text-slate-700">Current Draw (mA)</label>
+              <span id="sim-current-val" class="text-blue-600 font-semibold">-480 mA</span>
+            </div>
+            <input id="sim-current-slider" type="range" min="-1800" max="2000" step="10" value="-480" class="w-full" />
+            <p class="text-[11px] text-slate-400 mt-0.5">Negative = discharging, Positive = charging</p>
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs font-medium mb-1">
+              <label for="sim-voltage-slider" class="text-slate-700">Cell Voltage (mV)</label>
+              <span id="sim-voltage-val" class="text-blue-600 font-semibold">3920 mV</span>
+            </div>
+            <input id="sim-voltage-slider" type="range" min="3300" max="4350" step="10" value="3920" class="w-full" />
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs font-medium mb-1">
+              <label for="sim-temp-slider" class="text-slate-700">Battery Temperature (°C)</label>
+              <span id="sim-temp-val" class="text-blue-600 font-semibold">34.5 °C</span>
+            </div>
+            <input id="sim-temp-slider" type="range" min="20" max="48" step="0.5" value="34.5" class="w-full" />
+          </div>
+
+          <div>
+            <label for="sim-interval-select" class="block text-xs font-medium text-slate-700 mb-1">Sampling Interval Window</label>
+            <select id="sim-interval-select" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="0.25" selected>15 Minutes (0.25 hr) — Standard WorkManager</option>
+              <option value="0.5">30 Minutes (0.50 hr)</option>
+              <option value="1.0">1 Hour (1.00 hr)</option>
+            </select>
+          </div>
+
+          <div class="pt-2">
+            <button id="sim-log-btn" class="w-full py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium shadow-sm transition">
+              Record Snapshot to History
+            </button>
+          </div>
+        </div>
+
+        <!-- Tracked Activities Editor & Add Custom Task -->
+        <div class="lg:col-span-2 space-y-6">
+          <!-- Add Custom Task Form -->
+          <div class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-sm">
+            <h3 class="text-base font-semibold text-slate-900">Add Tracked Task / Package</h3>
+            <p class="text-xs text-slate-500 mt-0.5">Inject a custom Android task or service into the UsageStats attribution pool</p>
+
+            <form id="add-task-form" class="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              <div class="lg:col-span-2">
+                <label class="block text-xs font-medium text-slate-700 mb-1">App / Service Name</label>
+                <input id="new-task-name" type="text" required placeholder="e.g., Camera / ML Inference"
+                  class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-700 mb-1">FG Time (sec)</label>
+                <input id="new-task-fg" type="number" min="0" max="3600" value="180" required
+                  class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-700 mb-1">BG Service (sec)</label>
+                <input id="new-task-bg" type="number" min="0" max="3600" value="60" required
+                  class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-700 mb-1">Network (KB)</label>
+                <input id="new-task-net" type="number" min="0" max="500000" value="850" required
+                  class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+              <div class="sm:col-span-2 lg:col-span-5 flex justify-end">
+                <button type="submit" class="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium transition">
+                  + Add Activity to Monitor
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Active Tasks Table with Live Metric Sliders -->
+          <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="p-4 sm:p-5 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 class="text-base font-semibold text-slate-900">Active Tasks &amp; UsageStats Counters</h3>
+                <p class="text-xs text-slate-500 mt-0.5">Modify foreground execution, background wakelocks, or network transfer in real time</p>
+              </div>
+              <button id="reset-tasks-btn" class="text-xs font-medium text-slate-600 hover:text-slate-900 underline">
+                Reset Default Tasks
+              </button>
+            </div>
+
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    <th class="py-3 px-4">Application / Task</th>
+                    <th class="py-3 px-4">FG Time (s)</th>
+                    <th class="py-3 px-4">BG Service (s)</th>
+                    <th class="py-3 px-4">Network (KB)</th>
+                    <th class="py-3 px-4 text-right">Est. Drain</th>
+                    <th class="py-3 px-4 text-center">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="simulator-tasks-tbody" class="divide-y divide-slate-100 text-sm">
+                  <!-- Populated dynamically -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- TAB 3: HISTORICAL LOGS & END-USER REVIEW                              -->
+    <!-- ===================================================================== -->
+    <div id="tab-history" class="tab-panel hidden space-y-6">
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <!-- Toolbar -->
+        <div class="p-4 sm:p-5 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div>
+            <h3 class="text-base font-semibold text-slate-900">Historical Monitoring Logs (Local Storage)</h3>
+            <p class="text-xs text-slate-500 mt-0.5">
+              Persistent telemetry records stored on-device. Click any row to inspect the per-app drain breakdown for that interval.
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2.5">
+            <!-- Search / Filter -->
+            <div class="relative flex-1 sm:flex-initial">
+              <input id="history-search-input" type="text" placeholder="Filter by app or status..."
+                class="w-full sm:w-56 rounded-lg border border-slate-300 pl-8 pr-3 py-1.5 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              <svg class="w-4 h-4 text-slate-400 absolute left-2.5 top-2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
+              </svg>
+            </div>
+
+            <button id="export-csv-btn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-medium transition">
+              <svg class="w-4 h-4 text-slate-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V3" />
+              </svg>
+              <span>Export CSV</span>
+            </button>
+
+            <button id="reset-demo-btn" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-medium transition">
+              Reset Demo Data
+            </button>
+
+            <button id="clear-history-btn" class="px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs sm:text-sm font-medium transition">
+              Clear History
+            </button>
+          </div>
+        </div>
+
+        <!-- Historical Logs Table -->
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <th class="py-3 px-4">Timestamp</th>
+                <th class="py-3 px-4">Battery %</th>
+                <th class="py-3 px-4">Current</th>
+                <th class="py-3 px-4">Voltage</th>
+                <th class="py-3 px-4">Power</th>
+                <th class="py-3 px-4">Interval Drain</th>
+                <th class="py-3 px-4">Top Draining Activity</th>
+                <th class="py-3 px-4 text-right">Details</th>
+              </tr>
+            </thead>
+            <tbody id="history-table-tbody" class="divide-y divide-slate-100 text-sm">
+              <!-- Populated dynamically -->
+            </tbody>
+          </table>
+        </div>
+
+        <div id="history-empty-state" class="hidden p-10 text-center">
+          <p class="text-sm font-medium text-slate-700">No historical monitoring logs found.</p>
+          <p class="text-xs text-slate-500 mt-1">Click "Sample &amp; Log Interval" in the top bar or reset demo data to populate logs.</p>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- Footer -->
+  <footer class="bg-white border-t border-slate-200 py-4 mt-8">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+      <span>Power Consumption &amp; Activity Monitor — Android SDK Telemetry &amp; Attribution Reference Implementation</span>
+      <span>Persistent Storage: Browser localStorage • Zero External Dependencies</span>
+    </div>
+  </footer>
+
+  <!-- ======================================================================= -->
+  <!-- APPLICATION LOGIC (Telemetry, Attribution Engine, Storage, Charting)    -->
+  <!-- ======================================================================= -->
+  <script>
+    (function () {
+      'use strict';
+
+      const STORAGE_KEY = 'android_power_monitor_logs_v1';
+
+      // Default Android tasks/packages modeled after UsageStatsManager counters
+      const DEFAULT_APPS = [
+        { id: 'app-1', name: 'Video Streaming App', pkg: 'com.media.stream', fg_sec: 540, bg_sec: 30, net_kb: 4200 },
+        { id: 'app-2', name: 'Social Media Feed', pkg: 'com.social.feed', fg_sec: 210, bg_sec: 180, net_kb: 1150 },
+        { id: 'app-3', name: 'Navigation / GPS', pkg: 'com.maps.nav', fg_sec: 120, bg_sec: 90, net_kb: 450 },
+        { id: 'app-4', name: 'Background Sync', pkg: 'com.android.sync', fg_sec: 0, bg_sec: 420, net_kb: 320 },
+        { id: 'app-5', name: 'Camera / ML Processing', pkg: 'com.device.vision', fg_sec: 65, bg_sec: 20, net_kb: 80 },
+        { id: 'app-6', name: 'Messaging Service', pkg: 'com.chat.msg', fg_sec: 30, bg_sec: 300, net_kb: 110 },
+      ];
+
+      // Application State
+      const state = {
+        mode: 'simulator', // 'simulator' | 'api'
+        activeTab: 'dashboard',
+        batteryApiSupported: false,
+        batteryManagerRef: null,
+        telemetry: {
+          battery_pct: 78,
+          voltage_mv: 3920,
+          current_ma: -480,
+          temp_c: 34.5,
+          is_charging: false,
+          interval_hours: 0.25, // 15 minutes
+        },
+        apps: JSON.parse(JSON.stringify(DEFAULT_APPS)),
+        logs: [],
+        expandedLogIds: new Set(),
+        searchQuery: '',
+      };
+
+      // ---------------------------------------------------------------------
+      // 1. Core Power Attribution Engine (Matches C & Kotlin Logic)
+      // ---------------------------------------------------------------------
+      function computeAttribution(telemetry, apps) {
+        const intervalHours = Number(telemetry.interval_hours) || 0.25;
+        // Total energy drawn in interval: |I(mA)| * t(hours)
+        // If charging (current_ma > 0), background system draw still consumes ~180 mA baseline for attribution display
+        const effectiveDrawMa = telemetry.current_ma < 0
+          ? Math.abs(telemetry.current_ma)
+          : 180;
+
+        const totalIntervalMah = effectiveDrawMa * intervalHours;
+        const powerMw = (Math.abs(telemetry.current_ma) * telemetry.voltage_mv) / 1000;
+
+        let totalWeight = 0;
+        let totalFgWeight = 0;
+        let totalBgWeight = 0;
+        let totalNetWeight = 0;
+
+        const weightedList = apps.map((app) => {
+          const fgW = (Number(app.fg_sec) || 0) * 1.0;
+          const bgW = (Number(app.bg_sec) || 0) * 0.35;
+          const netW = (Number(app.net_kb) || 0) * 0.05;
+          const weight = fgW + bgW + netW;
+
+          totalWeight += weight;
+          totalFgWeight += fgW;
+          totalBgWeight += bgW;
+          totalNetWeight += netW;
+
+          return {
+            ...app,
+            fgW,
+            bgW,
+            netW,
+            weight,
+          };
+        });
+
+        const attributedApps = weightedList
+          .map((item) => {
+            const share = totalWeight > 0 ? item.weight / totalWeight : 0;
+            return {
+              id: item.id,
+              name: item.name,
+              pkg: item.pkg || 'com.android.custom',
+              fg_sec: Number(item.fg_sec) || 0,
+              bg_sec: Number(item.bg_sec) || 0,
+              net_kb: Number(item.net_kb) || 0,
+              estimated_mah: totalIntervalMah * share,
+              drain_share_pct: share * 100,
+            };
+          })
+          .sort((a, b) => b.estimated_mah - a.estimated_mah);
+
+        const vectors = {
+          foregroundPct: totalWeight > 0 ? (totalFgWeight / totalWeight) * 100 : 0,
+          backgroundPct: totalWeight > 0 ? (totalBgWeight / totalWeight) * 100 : 0,
+          networkPct: totalWeight > 0 ? (totalNetWeight / totalWeight) * 100 : 0,
+        };
+
+        return {
+          totalIntervalMah,
+          powerMw,
+          attributedApps,
+          vectors,
+        };
+      }
+
+      // ---------------------------------------------------------------------
+      // 2. Historical Persistence & Demo Seeding (localStorage)
+      // ---------------------------------------------------------------------
+      function generateSeedLogs() {
+        const now = Date.now();
+        const fifteenMin = 15 * 60 * 1000;
+
+        const historicalSnapshots = [
+          {
+            offset: 7,
+            telemetry: { battery_pct: 94, voltage_mv: 4120, current_ma: -210, temp_c: 30.2, is_charging: false, interval_hours: 0.25 },
+            apps: [
+              { id: 's1', name: 'Background Sync', pkg: 'com.android.sync', fg_sec: 0, bg_sec: 520, net_kb: 640 },
+              { id: 's2', name: 'Messaging Service', pkg: 'com.chat.msg', fg_sec: 45, bg_sec: 310, net_kb: 180 },
+              { id: 's3', name: 'Social Media Feed', pkg: 'com.social.feed', fg_sec: 60, bg_sec: 120, net_kb: 410 },
+            ],
+          },
+          {
+            offset: 6,
+            telemetry: { battery_pct: 91, voltage_mv: 4080, current_ma: -360, temp_c: 32.0, is_charging: false, interval_hours: 0.25 },
+            apps: [
+              { id: 's1', name: 'Social Media Feed', pkg: 'com.social.feed', fg_sec: 390, bg_sec: 140, net_kb: 1850 },
+              { id: 's2', name: 'Messaging Service', pkg: 'com.chat.msg', fg_sec: 110, bg_sec: 220, net_kb: 240 },
+              { id: 's3', name: 'Background Sync', pkg: 'com.android.sync', fg_sec: 0, bg_sec: 300, net_kb: 190 },
+            ],
+          },
+          {
+            offset: 5,
+            telemetry: { battery_pct: 86, voltage_mv: 3990, current_ma: -790, temp_c: 38.4, is_charging: false, interval_hours: 0.25 },
+            apps: [
+              { id: 's1', name: 'Navigation / GPS', pkg: 'com.maps.nav', fg_sec: 680, bg_sec: 180, net_kb: 1420 },
+              { id: 's2', name: 'Video Streaming App', pkg: 'com.media.stream', fg_sec: 120, bg_sec: 40, net_kb: 980 },
+              { id: 's3', name: 'Background Sync', pkg: 'com.android.sync', fg_sec: 0, bg_sec: 240, net_kb: 150 },
+            ],
+          },
+          {
+            offset: 4,
+            telemetry: { battery_pct: 82, voltage_mv: 3950, current_ma: -620, temp_c: 36.8, is_charging: false, interval_hours: 0.25 },
+            apps: [
+              { id: 's1', name: 'Camera / ML Processing', pkg: 'com.device.vision', fg_sec: 340, bg_sec: 60, net_kb: 520 },
+              { id: 's2', name: 'Social Media Feed', pkg: 'com.social.feed', fg_sec: 190, bg_sec: 150, net_kb: 1290 },
+              { id: 's3', name: 'Messaging Service', pkg: 'com.chat.msg', fg_sec: 55, bg_sec: 260, net_kb: 130 },
+            ],
+          },
+          {
+            offset: 3,
+            telemetry: { battery_pct: 81, voltage_mv: 3965, current_ma: -115, temp_c: 31.5, is_charging: false, interval_hours: 0.25 },
+            apps: [
+              { id: 's1', name: 'Background Sync', pkg: 'com.android.sync', fg_sec: 0, bg_sec: 480, net_kb: 410 },
+              { id: 's2', name: 'Messaging Service', pkg: 'com.chat.msg', fg_sec: 15, bg_sec: 360, net_kb: 95 },
+            ],
+          },
+          {
+            offset: 2,
+            telemetry: { battery_pct: 79, voltage_mv: 3930, current_ma: -510, temp_c: 35.1, is_charging: false, interval_hours: 0.25 },
+            apps: [
+              { id: 's1', name: 'Video Streaming App', pkg: 'com.media.stream', fg_sec: 600, bg_sec: 45, net_kb: 4800 },
+              { id: 's2', name: 'Social Media Feed', pkg: 'com.social.feed', fg_sec: 140, bg_sec: 160, net_kb: 790 },
+              { id: 's3', name: 'Background Sync', pkg: 'com.android.sync', fg_sec: 0, bg_sec: 290, net_kb: 210 },
+            ],
+          },
+          {
+            offset: 1,
+            telemetry: { battery_pct: 78, voltage_mv: 3920, current_ma: -480, temp_c: 34.5, is_charging: false, interval_hours: 0.25 },
+            apps: JSON.parse(JSON.stringify(DEFAULT_APPS)),
+          },
+        ];
+
+        return historicalSnapshots.map((snap, idx) => {
+          const ts = now - snap.offset * fifteenMin;
+          const attr = computeAttribution(snap.telemetry, snap.apps);
+          return {
+            id: 'log-seed-' + idx,
+            timestamp: ts,
+            battery_pct: snap.telemetry.battery_pct,
+            voltage_mv: snap.telemetry.voltage_mv,
+            current_ma: snap.telemetry.current_ma,
+            temp_c: snap.telemetry.temp_c,
+            is_charging: snap.telemetry.is_charging,
+            power_mw: attr.powerMw,
+            total_mah: attr.totalIntervalMah,
+            apps: attr.attributedApps,
+          };
+        });
+      }
+
+      function loadLogs() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) {
+            state.logs = generateSeedLogs();
+            saveLogs();
+          } else {
+            const parsed = JSON.parse(raw);
+            state.logs = Array.isArray(parsed) ? parsed : [];
+          }
+        } catch (err) {
+          console.error('Failed to read localStorage:', err);
+          state.logs = generateSeedLogs();
+        }
+      }
+
+      function saveLogs() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state.logs));
+        } catch (err) {
+          console.error('Failed to save to localStorage:', err);
+          showToast('Unable to persist logs to localStorage.', 'error');
+        }
+      }
+
+      function recordCurrentSnapshot() {
+        const attr = computeAttribution(state.telemetry, state.apps);
+        const newEntry = {
+          id: 'log-' + Date.now(),
+          timestamp: Date.now(),
+          battery_pct: state.telemetry.battery_pct,
+          voltage_mv: state.telemetry.voltage_mv,
+          current_ma: state.telemetry.current_ma,
+          temp_c: state.telemetry.temp_c,
+          is_charging: state.telemetry.is_charging,
+          power_mw: attr.powerMw,
+          total_mah: attr.totalIntervalMah,
+          apps: attr.attributedApps,
+        };
+
+        state.logs.push(newEntry);
+        saveLogs();
+        renderAll();
+
+        const topApp = attr.attributedApps[0];
+        showToast(
+          `Logged snapshot (${newEntry.battery_pct}%, ${attr.totalIntervalMah.toFixed(1)} mAh). Top consumer: ${topApp ? topApp.name : 'None'}.`,
+          'success'
+        );
+      }
+
+      // ---------------------------------------------------------------------
+      // 3. Web Battery Status API Integration (navigator.getBattery)
+      // ---------------------------------------------------------------------
+      async function initBrowserBatteryApi() {
+        if (!('getBattery' in navigator)) {
+          state.batteryApiSupported = false;
+          return false;
+        }
+        try {
+          const battery = await navigator.getBattery();
+          state.batteryApiSupported = true;
+          state.batteryManagerRef = battery;
+
+          const syncFromBatteryApi = () => {
+            if (state.mode !== 'api') return;
+            const pct = Math.round(battery.level * 100);
+            const charging = Boolean(battery.charging);
+            state.telemetry.battery_pct = pct;
+            state.telemetry.is_charging = charging;
+            // Web Battery API does not expose raw mA/mV/temp for fingerprinting protection;
+            // estimate realistic electrical rails correlated with charging state.
+            state.telemetry.current_ma = charging ? 1250 : -410;
+            state.telemetry.voltage_mv = charging ? 4180 : 3890;
+            state.telemetry.temp_c = charging ? 35.8 : 33.2;
+            syncSimulatorInputs();
+            renderAll();
+          };
+
+          battery.addEventListener('levelchange', syncFromBatteryApi);
+          battery.addEventListener('chargingchange', syncFromBatteryApi);
+          return true;
+        } catch (err) {
+          console.warn('Battery API unavailable:', err);
+          state.batteryApiSupported = false;
+          return false;
+        }
+      }
+
+      function setTelemetryMode(newMode) {
+        state.mode = newMode;
+        const simBtn = document.getElementById('mode-sim-btn');
+        const apiBtn = document.getElementById('mode-api-btn');
+        const banner = document.getElementById('api-status-banner');
+        const bannerTitle = document.getElementById('api-status-title');
+        const bannerDesc = document.getElementById('api-status-desc');
+        const sourceLabel = document.getElementById('telemetry-source-label');
+
+        if (newMode === 'simulator') {
+          simBtn.className = 'px-2.5 py-1.5 rounded-md font-medium bg-white text-slate-900 shadow-sm transition';
+          apiBtn.className = 'px-2.5 py-1.5 rounded-md font-medium text-slate-600 hover:text-slate-900 transition';
+          banner.classList.add('hidden');
+          sourceLabel.textContent = `Window: ${Math.round(state.telemetry.interval_hours * 60)} min (${state.telemetry.interval_hours} hr) • Mode: Interactive Simulator`;
+          renderAll();
+        } else {
+          apiBtn.className = 'px-2.5 py-1.5 rounded-md font-medium bg-white text-slate-900 shadow-sm transition';
+          simBtn.className = 'px-2.5 py-1.5 rounded-md font-medium text-slate-600 hover:text-slate-900 transition';
+          banner.classList.remove('hidden');
+
+          if (state.batteryApiSupported && state.batteryManagerRef) {
+            banner.className = 'rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 p-4 text-sm flex items-start justify-between gap-4';
+            bannerTitle.textContent = 'Web Battery Status API Connected (navigator.getBattery)';
+            bannerDesc.textContent = 'Live charge % and charging state are synced directly from your browser/device. Voltage, current, and temperature use calibrated estimates.';
+            sourceLabel.textContent = `Window: ${Math.round(state.telemetry.interval_hours * 60)} min • Mode: Browser Battery API`;
+
+            const b = state.batteryManagerRef;
+            state.telemetry.battery_pct = Math.round(b.level * 100);
+            state.telemetry.is_charging = Boolean(b.charging);
+            state.telemetry.current_ma = b.charging ? 1250 : -410;
+            state.telemetry.voltage_mv = b.charging ? 4180 : 3890;
+            state.telemetry.temp_c = b.charging ? 35.8 : 33.2;
+            syncSimulatorInputs();
+            renderAll();
+          } else {
+            banner.className = 'rounded-xl border border-amber-200 bg-amber-50 text-amber-900 p-4 text-sm flex items-start justify-between gap-4';
+            bannerTitle.textContent = 'Browser Battery API Not Supported in This Browser';
+            bannerDesc.textContent = 'Your browser restricts navigator.getBattery() (common in Firefox/Safari). Continuing with simulated hardware telemetry values.';
+            sourceLabel.textContent = `Window: ${Math.round(state.telemetry.interval_hours * 60)} min • Mode: Fallback Simulator`;
+          }
+        }
+      }
+
+      // ---------------------------------------------------------------------
+      // 4. UI Rendering Functions
+      // ---------------------------------------------------------------------
+      function renderKPIs(attribution) {
+        const t = state.telemetry;
+        const isCharging = t.current_ma > 0 || t.is_charging;
+
+        document.getElementById('kpi-battery-pct').textContent = `${t.battery_pct}%`;
+        const bar = document.getElementById('kpi-battery-bar');
+        bar.style.width = `${Math.max(2, Math.min(100, t.battery_pct))}%`;
+        bar.className = `h-2 rounded-full transition-all duration-300 ${
+          t.battery_pct <= 20 ? 'bg-red-500' : isCharging ? 'bg-blue-600' : 'bg-emerald-500'
+        }`;
+
+        const pill = document.getElementById('kpi-status-pill');
+        if (isCharging) {
+          pill.textContent = 'Charging';
+          pill.className = 'px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200';
+        } else {
+          pill.textContent = 'Discharging';
+          pill.className = 'px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-700 border border-amber-200';
+        }
+
+        const currentFormatted = t.current_ma > 0 ? `+${t.current_ma}` : `${t.current_ma}`;
+        document.getElementById('kpi-current').textContent = currentFormatted;
+        document.getElementById('kpi-current-sub').textContent = isCharging ? 'Net charging current' : 'Net discharge rate';
+
+        document.getElementById('kpi-voltage').textContent = `${t.voltage_mv}`;
+        document.getElementById('kpi-voltage-sub').textContent = `${(t.voltage_mv / 1000).toFixed(2)} V Li-Ion cell`;
+
+        document.getElementById('kpi-power').textContent = `${Math.round(attribution.powerMw)}`;
+        document.getElementById('kpi-interval-mah').textContent = `${attribution.totalIntervalMah.toFixed(1)} mAh / ${Math.round(t.interval_hours * 60)}m`;
+
+        document.getElementById('kpi-temp').textContent = `${Number(t.temp_c).toFixed(1)}`;
+        const tempSub = document.getElementById('kpi-temp-sub');
+        if (t.temp_c >= 40) {
+          tempSub.textContent = 'Elevated thermal load';
+          tempSub.className = 'mt-2 text-xs text-red-600 font-medium';
+        } else if (t.temp_c >= 36) {
+          tempSub.textContent = 'Warm under workload';
+          tempSub.className = 'mt-2 text-xs text-amber-600 font-medium';
+        } else {
+          tempSub.textContent = 'Normal thermal state';
+          tempSub.className = 'mt-2 text-xs text-emerald-600 font-medium';
+        }
+
+        document.getElementById('dashboard-total-mah').textContent = `${attribution.totalIntervalMah.toFixed(1)} mAh`;
+        document.getElementById('telemetry-source-label').textContent =
+          `Window: ${Math.round(t.interval_hours * 60)} min (${t.interval_hours} hr) • Mode: ${state.mode === 'api' && state.batteryApiSupported ? 'Browser Battery API' : 'Interactive Simulator'}`;
+      }
+
+      function renderAppRanking(attribution) {
+        const container = document.getElementById('app-ranking-list');
+        if (!attribution.attributedApps.length) {
+          container.innerHTML = `<div class="p-8 text-center text-sm text-slate-500">No active tasks configured. Add tasks in the Activity Simulator tab.</div>`;
+          return;
+        }
+
+        const badgeColors = [
+          'bg-blue-600 text-white',
+          'bg-blue-100 text-blue-800',
+          'bg-slate-200 text-slate-800',
+        ];
+
+        container.innerHTML = attribution.attributedApps
+          .map((app, index) => {
+            const badgeClass = badgeColors[index] || 'bg-slate-100 text-slate-600';
+            const barWidth = Math.max(2, Math.min(100, app.drain_share_pct));
+            const barColor = index === 0 ? 'bg-blue-600' : index === 1 ? 'bg-blue-500' : 'bg-slate-400';
+
+            return `
+              <div class="p-4 sm:px-5 hover:bg-slate-50/70 transition">
+                <div class="flex items-start sm:items-center justify-between gap-3">
+                  <div class="flex items-center gap-3 min-w-0">
+                    <span class="w-6 h-6 rounded-full ${badgeClass} text-xs font-bold flex items-center justify-center shrink-0">
+                      ${index + 1}
+                    </span>
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-2">
+                        <p class="text-sm font-semibold text-slate-900 truncate">${escapeHtml(app.name)}</p>
+                        <span class="hidden sm:inline text-[11px] text-slate-400 font-mono truncate">${escapeHtml(app.pkg)}</span>
+                      </div>
+                      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 mt-0.5">
+                        <span>FG: <strong class="text-slate-700">${app.fg_sec}s</strong></span>
+                        <span>BG Service: <strong class="text-slate-700">${app.bg_sec}s</strong></span>
+                        <span>Network: <strong class="text-slate-700">${app.net_kb.toLocaleString()} KB</strong></span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="text-right shrink-0">
+                    <div class="text-sm font-bold text-slate-900">${app.estimated_mah.toFixed(2)} mAh</div>
+                    <div class="text-xs font-medium text-blue-600">${app.drain_share_pct.toFixed(1)}% share</div>
+                  </div>
+                </div>
+
+                <div class="mt-2.5 w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                  <div class="${barColor} h-1.5 rounded-full transition-all duration-300" style="width: ${barWidth}%"></div>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+      }
+
+      function renderVectorBreakdown(attribution) {
+        const container = document.getElementById('vector-breakdown-container');
+        const v = attribution.vectors;
+        const items = [
+          { label: 'Foreground Screen & CPU (1.0×)', pct: v.foregroundPct, color: 'bg-blue-600' },
+          { label: 'Background Wakelocks & Services (0.35×)', pct: v.backgroundPct, color: 'bg-amber-500' },
+          { label: 'Cellular / Wi-Fi Radio Transfer (0.05×/KB)', pct: v.networkPct, color: 'bg-emerald-500' },
+        ];
+
+        container.innerHTML = items
+          .map(
+            (item) => `
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="font-medium text-slate-700">${item.label}</span>
+                <span class="font-semibold text-slate-900">${item.pct.toFixed(1)}%</span>
+              </div>
+              <div class="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
+                <div class="${item.color} h-2 rounded-full transition-all duration-300" style="width: ${Math.max(1, item.pct)}%"></div>
+              </div>
+            </div>
+          `
+          )
+          .join('');
+      }
+
+      function renderSimulatorTable(attribution) {
+        const tbody = document.getElementById('simulator-tasks-tbody');
+        const drainMap = new Map(attribution.attributedApps.map((a) => [a.id, a]));
+
+        tbody.innerHTML = state.apps
+          .map((app) => {
+            const attr = drainMap.get(app.id) || { estimated_mah: 0, drain_share_pct: 0 };
+            return `
+              <tr class="hover:bg-slate-50/70">
+                <td class="py-3 px-4">
+                  <div class="font-medium text-slate-900">${escapeHtml(app.name)}</div>
+                  <div class="text-[11px] text-slate-400 font-mono">${escapeHtml(app.pkg)}</div>
+                </td>
+                <td class="py-3 px-4">
+                  <input type="number" min="0" max="3600" value="${app.fg_sec}"
+                    data-id="${app.id}" data-field="fg_sec"
+                    class="task-metric-input w-20 rounded-md border border-slate-300 px-2 py-1 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                </td>
+                <td class="py-3 px-4">
+                  <input type="number" min="0" max="3600" value="${app.bg_sec}"
+                    data-id="${app.id}" data-field="bg_sec"
+                    class="task-metric-input w-20 rounded-md border border-slate-300 px-2 py-1 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                </td>
+                <td class="py-3 px-4">
+                  <input type="number" min="0" max="500000" value="${app.net_kb}"
+                    data-id="${app.id}" data-field="net_kb"
+                    class="task-metric-input w-24 rounded-md border border-slate-300 px-2 py-1 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                </td>
+                <td class="py-3 px-4 text-right">
+                  <div class="font-semibold text-slate-900 text-xs">${attr.estimated_mah.toFixed(2)} mAh</div>
+                  <div class="text-[11px] text-blue-600">${attr.drain_share_pct.toFixed(1)}%</div>
+                </td>
+                <td class="py-3 px-4 text-center">
+                  <button data-remove-id="${app.id}" class="remove-task-btn text-xs text-red-600 hover:text-red-800 font-medium px-2 py-1 rounded hover:bg-red-50 transition">
+                    Remove
+                  </button>
+                </td>
+              </tr>
+            `;
+          })
+          .join('');
+      }
+
+      function renderHistoryTable() {
+        const tbody = document.getElementById('history-table-tbody');
+        const emptyState = document.getElementById('history-empty-state');
+        const badge = document.getElementById('log-count-badge');
+
+        badge.textContent = state.logs.length;
+
+        const q = state.searchQuery.trim().toLowerCase();
+        // Sort newest first
+        const sortedLogs = [...state.logs].sort((a, b) => b.timestamp - a.timestamp);
+        const filteredLogs = sortedLogs.filter((log) => {
+          if (!q) return true;
+          const statusStr = log.current_ma > 0 ? 'charging' : 'discharging';
+          const appNames = (log.apps || []).map((a) => a.name.toLowerCase()).join(' ');
+          const dateStr = formatTimestamp(log.timestamp).toLowerCase();
+          return statusStr.includes(q) || appNames.includes(q) || dateStr.includes(q);
+        });
+
+        if (filteredLogs.length === 0) {
+          tbody.innerHTML = '';
+          emptyState.classList.remove('hidden');
+          return;
+        }
+
+        emptyState.classList.add('hidden');
+
+        tbody.innerHTML = filteredLogs
+          .map((log) => {
+            const topApp = log.apps && log.apps.length > 0 ? log.apps[0] : null;
+            const isExpanded = state.expandedLogIds.has(log.id);
+            const currentSign = log.current_ma > 0 ? `+${log.current_ma}` : `${log.current_ma}`;
+            const currentBadgeClass = log.current_ma > 0
+              ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+              : 'text-slate-700 bg-slate-100 border-slate-200';
+
+            const mainRow = `
+              <tr class="hover:bg-slate-50 cursor-pointer history-row" data-log-id="${log.id}">
+                <td class="py-3 px-4 text-xs font-medium text-slate-800 whitespace-nowrap">
+                  ${formatTimestamp(log.timestamp)}
+                </td>
+                <td class="py-3 px-4 font-semibold text-slate-900">
+                  ${log.battery_pct}%
+                </td>
+                <td class="py-3 px-4">
+                  <span class="inline-flex px-2 py-0.5 rounded-md border text-xs font-medium ${currentBadgeClass}">
+                    ${currentSign} mA
+                  </span>
+                </td>
+                <td class="py-3 px-4 text-xs text-slate-600">
+                  ${log.voltage_mv} mV
+                </td>
+                <td class="py-3 px-4 text-xs font-medium text-slate-800">
+                  ${Math.round(log.power_mw)} mW
+                </td>
+                <td class="py-3 px-4 text-xs font-semibold text-blue-600">
+                  ${Number(log.total_mah).toFixed(1)} mAh
+                </td>
+                <td class="py-3 px-4 text-xs text-slate-700">
+                  ${topApp ? `<strong>${escapeHtml(topApp.name)}</strong> (${topApp.drain_share_pct.toFixed(0)}%)` : '—'}
+                </td>
+                <td class="py-3 px-4 text-right">
+                  <button class="text-xs font-medium text-blue-600 hover:underline">
+                    ${isExpanded ? 'Hide Breakdown ▲' : 'Breakdown ▼'}
+                  </button>
+                </td>
+              </tr>
+            `;
+
+            const breakdownRow = isExpanded
+              ? `
+                <tr class="bg-slate-50/90">
+                  <td colspan="8" class="px-4 py-3 border-b border-slate-200">
+                    <div class="text-xs font-semibold text-slate-700 mb-2">
+                      Per-Application Attribution Breakdown (Temp: ${Number(log.temp_c).toFixed(1)}°C):
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                      ${(log.apps || [])
+                        .map(
+                          (a) => `
+                          <div class="bg-white rounded-lg border border-slate-200 p-2.5 flex items-center justify-between text-xs">
+                            <div class="min-w-0 pr-2">
+                              <div class="font-semibold text-slate-900 truncate">${escapeHtml(a.name)}</div>
+                              <div class="text-[11px] text-slate-500">FG: ${a.fg_sec}s • BG: ${a.bg_sec}s • Net: ${a.net_kb} KB</div>
+                            </div>
+                            <div class="text-right shrink-0">
+                              <div class="font-bold text-blue-600">${Number(a.estimated_mah).toFixed(2)} mAh</div>
+                              <div class="text-[11px] text-slate-500">${Number(a.drain_share_pct).toFixed(1)}%</div>
+                            </div>
+                          </div>
+                        `
+                        )
+                        .join('')}
+                    </div>
+                  </td>
+                </tr>
+              `
+              : '';
+
+            return mainRow + breakdownRow;
+          })
+          .join('');
+      }
+
+      // ---------------------------------------------------------------------
+      // 5. Responsive HTML5 Canvas Chart (Battery % & Power Draw Timeline)
+      // ---------------------------------------------------------------------
+      function renderTimelineChart() {
+        const canvas = document.getElementById('telemetry-chart');
+        if (!canvas) return;
+        const parent = canvas.parentElement;
+        if (!parent || parent.clientWidth === 0) return;
+
+        const dpr = window.devicePixelRatio || 1;
+        const width = parent.clientWidth;
+        const height = parent.clientHeight || 256;
+
+        canvas.width = width * dpr;
+        canvas.height = height * dpr;
+
+        const ctx = canvas.getContext('2d');
+        ctx.scale(dpr, dpr);
+        ctx.clearRect(0, 0, width, height);
+
+        // Take chronological last 12 logs
+        const data = [...state.logs].sort((a, b) => a.timestamp - b.timestamp).slice(-12);
+
+        if (data.length === 0) {
+          ctx.fillStyle = '#64748b';
+          ctx.font = '13px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('No historical samples recorded yet. Click "Sample & Log Interval" to plot data.', width / 2, height / 2);
+          return;
+        }
+
+        const padLeft = 44;
+        const padRight = 52;
+        const padTop = 20;
+        const padBottom = 34;
+        const plotW = width - padLeft - padRight;
+        const plotH = height - padTop - padBottom;
+
+        const maxPower = Math.max(2500, ...data.map((d) => d.power_mw * 1.15));
+
+        // Draw horizontal gridlines & Left Axis (Battery %)
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 1;
+        ctx.font = '11px Inter, sans-serif';
+
+        for (let i = 0; i <= 4; i++) {
+          const y = padTop + (plotH * i) / 4;
+          const pctLabel = Math.round(100 - i * 25);
+          const mwLabel = Math.round(maxPower - (maxPower * i) / 4);
+
+          ctx.beginPath();
+          ctx.moveTo(padLeft, y);
+          ctx.lineTo(padLeft + plotW, y);
+          ctx.stroke();
+
+          ctx.fillStyle = '#64748b';
+          ctx.textAlign = 'right';
+          ctx.fillText(`${pctLabel}%`, padLeft - 8, y + 4);
+
+          ctx.fillStyle = '#d97706';
+          ctx.textAlign = 'left';
+          ctx.fillText(`${mwLabel}mW`, padLeft + plotW + 8, y + 4);
+        }
+
+        const stepX = data.length > 1 ? plotW / (data.length - 1) : plotW / 2;
+
+        // Draw Power (mW) Bars
+        const barWidth = Math.min(24, Math.max(8, (plotW / Math.max(data.length, 4)) * 0.42));
+        data.forEach((d, idx) => {
+          const x = data.length > 1 ? padLeft + idx * stepX : padLeft + plotW / 2;
+          const barH = (d.power_mw / maxPower) * plotH;
+          const y = padTop + plotH - barH;
+
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.28)';
+          ctx.strokeStyle = '#f59e0b';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(x - barWidth / 2, y, barWidth, barH, [4, 4, 0, 0]);
+          ctx.fill();
+          ctx.stroke();
+
+          // X-axis Timestamp label
+          const timeStr = new Date(d.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          ctx.fillStyle = '#64748b';
+          ctx.textAlign = 'center';
+          ctx.fillText(timeStr, x, height - 10);
+        });
+
+        // Draw Battery % Line
+        ctx.strokeStyle = '#2563eb';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        data.forEach((d, idx) => {
+          const x = data.length > 1 ? padLeft + idx * stepX : padLeft + plotW / 2;
+          const y = padTop + plotH - (d.battery_pct / 100) * plotH;
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+
+        // Draw Battery % Points
+        data.forEach((d, idx) => {
+          const x = data.length > 1 ? padLeft + idx * stepX : padLeft + plotW / 2;
+          const y = padTop + plotH - (d.battery_pct / 100) * plotH;
+
+          ctx.fillStyle = '#ffffff';
+          ctx.strokeStyle = '#2563eb';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(x, y, 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        });
+      }
+
+      // ---------------------------------------------------------------------
+      // 6. Presets, Helpers & Event Wiring
+      // ---------------------------------------------------------------------
+      function applyWorkloadPreset(presetKey) {
+        if (state.mode === 'api') {
+          setTelemetryMode('simulator');
+        }
+
+        const presets = {
+          streaming: {
+            telemetry: { battery_pct: 78, voltage_mv: 3920, current_ma: -480, temp_c: 34.5, is_charging: false, interval_hours: 0.25 },
+            apps: JSON.parse(JSON.stringify(DEFAULT_APPS)),
+          },
+          gaming: {
+            telemetry: { battery_pct: 64, voltage_mv: 3790, current_ma: -920, temp_c: 41.2, is_charging: false, interval_hours: 0.25 },
+            apps: [
+              { id: 'g-1', name: '3D OpenGL Game Engine', pkg: 'com.game.ultra', fg_sec: 780, bg_sec: 20, net_kb: 940 },
+              { id: 'g-2', name: 'Navigation / GPS', pkg: 'com.maps.nav', fg_sec: 90, bg_sec: 140, net_kb: 380 },
+              { id: 'g-3', name: 'Messaging Service', pkg: 'com.chat.msg', fg_sec: 30, bg_sec: 310, net_kb: 160 },
+              { id: 'g-4', name: 'Background Sync', pkg: 'com.android.sync', fg_sec: 0, bg_sec: 260, net_kb: 210 },
+            ],
+          },
+          standby: {
+            telemetry: { battery_pct: 85, voltage_mv: 4020, current_ma: -45, temp_c: 28.0, is_charging: false, interval_hours: 0.25 },
+            apps: [
+              { id: 'st-1', name: 'Background Sync', pkg: 'com.android.sync', fg_sec: 0, bg_sec: 420, net_kb: 290 },
+              { id: 'st-2', name: 'Messaging Service', pkg: 'com.chat.msg', fg_sec: 0, bg_sec: 340, net_kb: 85 },
+              { id: 'st-3', name: 'Location Geofence', pkg: 'com.google.gms', fg_sec: 0, bg_sec: 180, net_kb: 40 },
+            ],
+          },
+          charging: {
+            telemetry: { battery_pct: 52, voltage_mv: 4240, current_ma: 1650, temp_c: 36.8, is_charging: true, interval_hours: 0.25 },
+            apps: [
+              { id: 'ch-1', name: 'Cloud Photo Backup', pkg: 'com.cloud.photos', fg_sec: 40, bg_sec: 680, net_kb: 18500 },
+              { id: 'ch-2', name: 'OS System Update', pkg: 'com.android.ota', fg_sec: 0, bg_sec: 540, net_kb: 12400 },
+              { id: 'ch-3', name: 'Social Media Feed', pkg: 'com.social.feed', fg_sec: 150, bg_sec: 110, net_kb: 820 },
+            ],
+          },
+        };
+
+        const chosen = presets[presetKey];
+        if (!chosen) return;
+
+        state.telemetry = { ...chosen.telemetry };
+        state.apps = chosen.apps;
+
+        // Highlight active preset button
+        document.querySelectorAll('.preset-btn').forEach((btn) => {
+          if (btn.dataset.preset === presetKey) {
+            btn.className = 'preset-btn text-left p-3 rounded-xl border border-blue-300 bg-blue-50/70 transition';
+          } else {
+            btn.className = 'preset-btn text-left p-3 rounded-xl border border-slate-200 hover:bg-slate-50 transition';
+          }
+        });
+
+        syncSimulatorInputs();
+        renderAll();
+      }
+
+      function syncSimulatorInputs() {
+        const t = state.telemetry;
+        document.getElementById('sim-battery-slider').value = t.battery_pct;
+        document.getElementById('sim-battery-val').textContent = `${t.battery_pct}%`;
+
+        document.getElementById('sim-current-slider').value = t.current_ma;
+        document.getElementById('sim-current-val').textContent = `${t.current_ma > 0 ? '+' : ''}${t.current_ma} mA`;
+
+        document.getElementById('sim-voltage-slider').value = t.voltage_mv;
+        document.getElementById('sim-voltage-val').textContent = `${t.voltage_mv} mV`;
+
+        document.getElementById('sim-temp-slider').value = t.temp_c;
+        document.getElementById('sim-temp-val').textContent = `${Number(t.temp_c).toFixed(1)} °C`;
+
+        document.getElementById('sim-interval-select').value = String(t.interval_hours);
+      }
+
+      function exportLogsToCSV() {
+        if (state.logs.length === 0) {
+          showToast('No historical logs available to export.', 'error');
+          return;
+        }
+
+        const headers = [
+          'Timestamp',
+          'Battery_Percent',
+          'Current_mA',
+          'Voltage_mV',
+          'Power_mW',
+          'Temperature_C',
+          'Total_Interval_mAh',
+          'Top_Draining_App',
+          'Top_App_mAh',
+          'Top_App_Share_Pct',
+        ];
+
+        const rows = [...state.logs]
+          .sort((a, b) => b.timestamp - a.timestamp)
+          .map((log) => {
+            const top = log.apps && log.apps.length > 0 ? log.apps[0] : { name: 'None', estimated_mah: 0, drain_share_pct: 0 };
+            return [
+              `"${new Date(log.timestamp).toISOString()}"`,
+              log.battery_pct,
+              log.current_ma,
+              log.voltage_mv,
+              Math.round(log.power_mw),
+              Number(log.temp_c).toFixed(1),
+              Number(log.total_mah).toFixed(2),
+              `"${top.name.replace(/"/g, '""')}"`,
+              Number(top.estimated_mah).toFixed(2),
+              Number(top.drain_share_pct).toFixed(1),
+            ].join(',');
+          });
+
+        const csvContent = [headers.join(','), ...rows].join('\n');
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+
+        const link = document.createElement('a');
+        link.href = url;
+        link.setAttribute('download', `android_power_logs_${new Date().toISOString().slice(0, 10)}.csv`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+
+        showToast(`Exported ${state.logs.length} telemetry intervals to CSV.`, 'success');
+      }
+
+      function switchTab(tabName) {
+        state.activeTab = tabName;
+        document.querySelectorAll('.nav-tab').forEach((btn) => {
+          if (btn.dataset.tab === tabName) {
+            btn.classList.remove('tab-inactive');
+            btn.classList.add('tab-active');
+          } else {
+            btn.classList.remove('tab-active');
+            btn.classList.add('tab-inactive');
+          }
+        });
+
+        document.querySelectorAll('.tab-panel').forEach((panel) => {
+          panel.classList.add('hidden');
+        });
+        const target = document.getElementById(`tab-${tabName}`);
+        if (target) target.classList.remove('hidden');
+
+        if (tabName === 'dashboard') {
+          requestAnimationFrame(renderTimelineChart);
+        }
+      }
+
+      function renderAll() {
+        const attribution = computeAttribution(state.telemetry, state.apps);
+        renderKPIs(attribution);
+        renderAppRanking(attribution);
+        renderVectorBreakdown(attribution);
+        renderSimulatorTable(attribution);
+        renderHistoryTable();
+        if (state.activeTab === 'dashboard') {
+          requestAnimationFrame(renderTimelineChart);
+        }
+      }
+
+      // Custom Non-blocking Toast Message
+      function showToast(message, type = 'info') {
+        const container = document.getElementById('toast-container');
+        const toast = document.createElement('div');
+        const colors =
+          type === 'success'
+            ? 'bg-slate-900 text-white border-slate-800'
+            : type === 'error'
+            ? 'bg-red-600 text-white border-red-700'
+            : 'bg-white text-slate-900 border-slate-200';
+
+        toast.className = `pointer-events-auto rounded-xl border px-4 py-3 text-xs sm:text-sm font-medium shadow-lg transition-all duration-300 ${colors}`;
+        toast.textContent = message;
+        container.appendChild(toast);
+
+        setTimeout(() => {
+          toast.style.opacity = '0';
+          toast.style.transform = 'translateY(6px)';
+          setTimeout(() => toast.remove(), 300);
+        }, 3200);
+      }
+
+      // Custom Confirmation Modal (Replaces window.confirm)
+      function openConfirmModal(title, message, onConfirm) {
+        const modal = document.getElementById('confirm-modal');
+        document.getElementById('confirm-title').textContent = title;
+        document.getElementById('confirm-message').textContent = message;
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+
+        const cancelBtn = document.getElementById('confirm-cancel-btn');
+        const okBtn = document.getElementById('confirm-ok-btn');
+
+        const cleanup = () => {
+          modal.classList.add('hidden');
+          modal.classList.remove('flex');
+          cancelBtn.onclick = null;
+          okBtn.onclick = null;
+        };
+
+        cancelBtn.onclick = cleanup;
+        okBtn.onclick = () => {
+          cleanup();
+          onConfirm();
+        };
+      }
+
+      function formatTimestamp(ts) {
+        const d = new Date(ts);
+        return d.toLocaleString([], {
+          month: 'short',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      // ---------------------------------------------------------------------
+      // 7. Initialization & DOM Event Listeners
+      // ---------------------------------------------------------------------
+      async function init() {
+        loadLogs();
+        await initBrowserBatteryApi();
+        syncSimulatorInputs();
+        renderAll();
+
+        // Navigation Tabs
+        document.querySelectorAll('.nav-tab').forEach((btn) => {
+          btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+        });
+
+        document.getElementById('goto-simulator-link').addEventListener('click', () => {
+          switchTab('simulator');
+        });
+
+        // Telemetry Mode Toggle
+        document.getElementById('mode-sim-btn').addEventListener('click', () => setTelemetryMode('simulator'));
+        document.getElementById('mode-api-btn').addEventListener('click', () => setTelemetryMode('api'));
+
+        // Sample & Log Interval Buttons
+        document.getElementById('sample-now-btn').addEventListener('click', recordCurrentSnapshot);
+        document.getElementById('sim-log-btn').addEventListener('click', recordCurrentSnapshot);
+
+        // Workload Presets
+        document.querySelectorAll('.preset-btn').forEach((btn) => {
+          btn.addEventListener('click', () => applyWorkloadPreset(btn.dataset.preset));
+        });
+
+        // Hardware Sliders
+        document.getElementById('sim-battery-slider').addEventListener('input', (e) => {
+          state.telemetry.battery_pct = Number(e.target.value);
+          document.getElementById('sim-battery-val').textContent = `${state.telemetry.battery_pct}%`;
+          renderAll();
+        });
+
+        document.getElementById('sim-current-slider').addEventListener('input', (e) => {
+          const val = Number(e.target.value);
+          state.telemetry.current_ma = val;
+          state.telemetry.is_charging = val > 0;
+          document.getElementById('sim-current-val').textContent = `${val > 0 ? '+' : ''}${val} mA`;
+          renderAll();
+        });
+
+        document.getElementById('sim-voltage-slider').addEventListener('input', (e) => {
+          state.telemetry.voltage_mv = Number(e.target.value);
+          document.getElementById('sim-voltage-val').textContent = `${state.telemetry.voltage_mv} mV`;
+          renderAll();
+        });
+
+        document.getElementById('sim-temp-slider').addEventListener('input', (e) => {
+          state.telemetry.temp_c = Number(e.target.value);
+          document.getElementById('sim-temp-val').textContent = `${state.telemetry.temp_c.toFixed(1)} °C`;
+          renderAll();
+        });
+
+        document.getElementById('sim-interval-select').addEventListener('change', (e) => {
+          state.telemetry.interval_hours = Number(e.target.value);
+          renderAll();
+        });
+
+        // Add Custom Task Form
+        document.getElementById('add-task-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const nameInput = document.getElementById('new-task-name');
+          const fgInput = document.getElementById('new-task-fg');
+          const bgInput = document.getElementById('new-task-bg');
+          const netInput = document.getElementById('new-task-net');
+
+          const name = nameInput.value.trim();
+          if (!name) return;
+
+          const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.|\.$/g, '');
+          state.apps.push({
+            id: 'app-' + Date.now(),
+            name,
+            pkg: `com.android.${slug || 'task'}`,
+            fg_sec: Math.max(0, Number(fgInput.value) || 0),
+            bg_sec: Math.max(0, Number(bgInput.value) || 0),
+            net_kb: Math.max(0, Number(netInput.value) || 0),
+          });
+
+          nameInput.value = '';
+          renderAll();
+          showToast(`Added "${name}" to active telemetry monitor.`, 'success');
+        });
+
+        // Delegate Task Table Metric Edits & Removal
+        document.getElementById('simulator-tasks-tbody').addEventListener('input', (e) => {
+          const target = e.target;
+          if (!target.classList.contains('task-metric-input')) return;
+          const id = target.dataset.id;
+          const field = target.dataset.field;
+          const app = state.apps.find((a) => a.id === id);
+          if (app && field) {
+            app[field] = Math.max(0, Number(target.value) || 0);
+            renderAll();
+          }
+        });
+
+        document.getElementById('simulator-tasks-tbody').addEventListener('click', (e) => {
+          const btn = e.target.closest('.remove-task-btn');
+          if (!btn) return;
+          const id = btn.dataset.removeId;
+          state.apps = state.apps.filter((a) => a.id !== id);
+          renderAll();
+          showToast('Removed task from attribution pool.', 'info');
+        });
+
+        document.getElementById('reset-tasks-btn').addEventListener('click', () => {
+          state.apps = JSON.parse(JSON.stringify(DEFAULT_APPS));
+          renderAll();
+          showToast('Restored default Android tracked tasks.', 'info');
+        });
+
+        // Historical Logs Search, Expand, Export, Reset, Clear
+        document.getElementById('history-search-input').addEventListener('input', (e) => {
+          state.searchQuery = e.target.value;
+          renderHistoryTable();
+        });
+
+        document.getElementById('history-table-tbody').addEventListener('click', (e) => {
+          const row = e.target.closest('.history-row');
+          if (!row) return;
+          const logId = row.dataset.logId;
+          if (state.expandedLogIds.has(logId)) {
+            state.expandedLogIds.delete(logId);
+          } else {
+            state.expandedLogIds.add(logId);
+          }
+          renderHistoryTable();
+        });
+
+        document.getElementById('export-csv-btn').addEventListener('click', exportLogsToCSV);
+
+        document.getElementById('reset-demo-btn').addEventListener('click', () => {
+          openConfirmModal(
+            'Reset Demo Data',
+            'This will replace your current historical logs with pre-seeded Android telemetry intervals. Continue?',
+            () => {
+              state.logs = generateSeedLogs();
+              state.expandedLogIds.clear();
+              saveLogs();
+              renderAll();
+              showToast('Demo historical logs restored.', 'success');
+            }
+          );
+        });
+
+        document.getElementById('clear-history-btn').addEventListener('click', () => {
+          openConfirmModal(
+            'Clear All Historical Logs',
+            'Are you sure you want to permanently delete all stored telemetry intervals from localStorage?',
+            () => {
+              state.logs = [];
+              state.expandedLogIds.clear();
+              saveLogs();
+              renderAll();
+              showToast('All historical logs cleared.', 'info');
+            }
+          );
+        });
+
+        // Responsive Chart Redraw
+        window.addEventListener('resize', () => {
+          if (state.activeTab === 'dashboard') {
+            renderTimelineChart();
+          }
+        });
+      }
+
+      window.addEventListener('DOMContentLoaded', init);
+    })();
+  </script>
+</body>
+</html>
